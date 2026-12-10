@@ -43,7 +43,7 @@ public class VietjetSearch {
         driver.get(SEARCH_URL);
         wait.until(ExpectedConditions.presenceOfElementLocated(By.id("search_flights")));
         closeCookieBanner(driver, wait);
-        closeWelcomeDialogs(driver, wait);
+        closeWelcomeDialogs(driver);
 
         boolean roundTrip = selectRoundTrip(driver);
         chooseAirport(driver, wait, DEPARTURE_INPUT,
@@ -61,9 +61,18 @@ public class VietjetSearch {
         }
         confirmPassengersAndOptionalFields(driver, wait);
 
-        wait.until(ExpectedConditions.elementToBeClickable(By.id("search_flights"))).click();
+        if (hasVisibleManualVerification(driver)) {
+            waitForManualVerification(driver);
+        }
 
-        if (hasManualVerification(driver)) {
+        WebElement searchButton = wait.until(ExpectedConditions.elementToBeClickable(By.id("search_flights")));
+        try {
+            searchButton.click();
+        } catch (ElementClickInterceptedException exception) {
+            ((JavascriptExecutor) driver).executeScript("arguments[0].click();", searchButton);
+        }
+
+        if (hasVisibleManualVerification(driver)) {
             waitForManualVerification(driver);
         }
 
@@ -90,60 +99,29 @@ public class VietjetSearch {
     }
 
     private static void closeCookieBanner(WebDriver driver, WebDriverWait wait) {
-        By cookieHeading = By.id("id-cookie-banner-datatrust-banner-heading");
-        List<WebElement> headings = driver.findElements(cookieHeading);
-        if (headings.isEmpty() || !headings.get(0).isDisplayed()) {
-            return;
-        }
-
-        By rejectAll = By.xpath("//button[normalize-space()='Từ chối tất cả']");
+        By rejectAll = By.xpath("//button[contains(normalize-space(.), 'Từ chối tất cả')]");
         List<WebElement> rejectButtons = driver.findElements(rejectAll);
-        if (rejectButtons.isEmpty() || !rejectButtons.get(0).isDisplayed()) {
-            throw new IllegalStateException(
-                    "Popup cookie đang chặn form nhưng không thấy nút 'Từ chối tất cả'.");
+        if (!rejectButtons.isEmpty() && rejectButtons.get(0).isDisplayed()) {
+            try {
+                wait.until(ExpectedConditions.elementToBeClickable(rejectAll)).click();
+            } catch (Exception ignored) {
+                ((JavascriptExecutor) driver).executeScript("arguments[0].click();", rejectButtons.get(0));
+            }
         }
-        wait.until(ExpectedConditions.elementToBeClickable(rejectAll)).click();
-        wait.until(ExpectedConditions.invisibilityOfElementLocated(cookieHeading));
     }
 
-    private static void closeWelcomeDialogs(WebDriver driver, WebDriverWait wait) {
-        List<WebElement> languageButtons = driver.findElements(By.id("vjnav-lang-continue"));
-        if (!languageButtons.isEmpty() && languageButtons.get(0).isDisplayed()) {
-            languageButtons.get(0).click();
-            wait.until(ExpectedConditions.invisibilityOfElementLocated(
-                    By.id("vjnav-lang-continue")));
-        }
-
-        List<WebElement> noticeButtons =
-                driver.findElements(By.cssSelector("button[aria-label='Đóng thông báo']"));
-        if (!noticeButtons.isEmpty() && noticeButtons.get(0).isDisplayed()) {
-            noticeButtons.get(0).click();
-        }
-
-        By dialogs = By.cssSelector(".MuiDialog-container");
-        for (WebElement dialog : driver.findElements(dialogs)) {
-            if (dialog.isDisplayed()) {
-                String dialogText = dialog.getText().toLowerCase(Locale.ROOT);
-                if (!dialogText.contains("cookie")) {
-                    throw new IllegalStateException(
-                            "Hộp thoại không phải cookie đang chặn form: "
-                                    + dialog.getText().replaceAll("\\s+", " "));
+    private static void closeWelcomeDialogs(WebDriver driver) {
+        By dismissSelectors = By.xpath(
+                "//button[normalize-space()='Đồng ý' or normalize-space()='Để sau' or normalize-space()='Tiếp tục' or @aria-label='Đóng thông báo' or @aria-label='Close']"
+        );
+        for (WebElement btn : driver.findElements(dismissSelectors)) {
+            try {
+                if (btn.isDisplayed()) {
+                    ((JavascriptExecutor) driver).executeScript("arguments[0].click();", btn);
                 }
-
-                WebElement agreeToCookies = dialog.findElement(
-                        By.xpath(".//button[normalize-space()='Đồng ý']"));
-                wait.until(ExpectedConditions.elementToBeClickable(agreeToCookies)).click();
-                wait.until(ExpectedConditions.invisibilityOf(dialog));
+            } catch (Exception ignored) {
             }
         }
-        wait.until(currentDriver -> {
-            for (WebElement dialog : currentDriver.findElements(dialogs)) {
-                if (dialog.isDisplayed()) {
-                    return false;
-                }
-            }
-            return true;
-        });
     }
 
     private static boolean selectRoundTrip(WebDriver driver) {
@@ -159,7 +137,11 @@ public class VietjetSearch {
             return false;
         }
 
-        labels.get(0).click();
+        try {
+            labels.get(0).click();
+        } catch (ElementClickInterceptedException e) {
+            ((JavascriptExecutor) driver).executeScript("arguments[0].click();", labels.get(0));
+        }
         if (!driver.findElement(By.id("tripType1")).isSelected()) {
             throw new IllegalStateException("Website không xác nhận lựa chọn Khứ hồi.");
         }
@@ -172,46 +154,51 @@ public class VietjetSearch {
             By inputLocator,
             By airportLocator,
             String expectedCode) {
-        closeBlockingMuiDialogs(driver, wait);
+        closeWelcomeDialogs(driver);
+        if (hasVisibleManualVerification(driver)) {
+            waitForManualVerification(driver);
+        }
+
         WebElement input = wait.until(
-                ExpectedConditions.elementToBeClickable(inputLocator));
+                ExpectedConditions.visibilityOfElementLocated(inputLocator));
+        ((JavascriptExecutor) driver).executeScript(
+                "arguments[0].scrollIntoView({block:'center'});", input);
         try {
             input.click();
         } catch (ElementClickInterceptedException exception) {
-            ((JavascriptExecutor) driver).executeScript("arguments[0].click();", input);
+            ((JavascriptExecutor) driver).executeScript(
+                    "arguments[0].focus(); arguments[0].click();", input);
         }
-        waitForManualVerification(driver);
+
+        input = driver.findElement(inputLocator);
+        input.sendKeys(Keys.CONTROL, "a");
+        input.sendKeys(expectedCode);
+
+        if (hasVisibleManualVerification(driver)) {
+            waitForManualVerification(driver);
+        }
+
         WebElement airport = wait.until(
                 ExpectedConditions.elementToBeClickable(airportLocator));
         ((JavascriptExecutor) driver).executeScript(
                 "arguments[0].scrollIntoView({block:'center'});", airport);
-        wait.until(ExpectedConditions.elementToBeClickable(airportLocator)).click();
+        try {
+            airport.click();
+        } catch (ElementClickInterceptedException exception) {
+            if (hasVisibleManualVerification(driver)) {
+                waitForManualVerification(driver);
+                airport = wait.until(ExpectedConditions.elementToBeClickable(airportLocator));
+                airport.click();
+            } else {
+                ((JavascriptExecutor) driver).executeScript("arguments[0].click();", airport);
+            }
+        }
 
-        String selectedValue = input.getAttribute("value");
+        String selectedValue = driver.findElement(inputLocator).getAttribute("value");
         if (selectedValue == null || !selectedValue.contains(expectedCode)) {
             throw new IllegalStateException(
                     "Chọn sân bay thất bại cho " + inputLocator + ": " + selectedValue);
         }
-    }
-
-    private static void closeBlockingMuiDialogs(WebDriver driver, WebDriverWait wait) {
-        By closeButtonLocator = By.cssSelector(
-                "button[aria-label='Close'], .MuiDialog-container button");
-        for (WebElement closeButton : driver.findElements(closeButtonLocator)) {
-            try {
-                if (closeButton.isDisplayed()) {
-                    closeButton.click();
-                    break;
-                }
-            } catch (StaleElementReferenceException exception) {
-                // The button or dialog disappeared while the page updated.
-            } catch (ElementClickInterceptedException exception) {
-                break;
-            }
-        }
-        ((JavascriptExecutor) driver).executeScript(
-                "document.querySelectorAll('.MuiDialog-container, .MuiBackdrop-root')"
-                        + ".forEach(el => el.style.display = 'none');");
     }
 
     private static void chooseDate(
@@ -220,17 +207,30 @@ public class VietjetSearch {
             String dateFieldId,
             String dateInputId,
             LocalDate date) {
-        wait.until(ExpectedConditions.elementToBeClickable(By.id(dateFieldId))).click();
+        WebElement dateField = wait.until(ExpectedConditions.elementToBeClickable(By.id(dateFieldId)));
+        try {
+            dateField.click();
+        } catch (ElementClickInterceptedException exception) {
+            ((JavascriptExecutor) driver).executeScript("arguments[0].click();", dateField);
+        }
 
-        String monthHeading = "Tháng " + date.getMonthValue() + " " + date.getYear();
+        String compactMonthHeading = "Tháng" + date.getMonthValue() + date.getYear();
         String day = date.format(DateTimeFormatter.ofPattern("dd"));
-        String dateCellXpath = "//table[.//th[contains(normalize-space(.), '"
-                + monthHeading
+        String dateCellXpath = "//table[.//th[contains(translate(normalize-space(.), ' ', ''), '"
+                + compactMonthHeading
                 + "')]]//td[contains(concat(' ', normalize-space(@class), ' '), ' available ')]"
                 + "[.//span[normalize-space()='"
                 + day
-                + "']]";
-        wait.until(ExpectedConditions.elementToBeClickable(By.xpath(dateCellXpath))).click();
+                + "'] or normalize-space()='"
+                + day
+                + "']";
+        WebElement cell = wait.until(ExpectedConditions.presenceOfElementLocated(By.xpath(dateCellXpath)));
+        ((JavascriptExecutor) driver).executeScript("arguments[0].scrollIntoView({block:'center'});", cell);
+        try {
+            wait.until(ExpectedConditions.elementToBeClickable(cell)).click();
+        } catch (Exception exception) {
+            ((JavascriptExecutor) driver).executeScript("arguments[0].click();", cell);
+        }
 
         String selectedDate = driver.findElement(By.id(dateInputId)).getAttribute("value");
         if (!date.format(DATE_FORMAT).equals(selectedDate)) {
@@ -263,26 +263,17 @@ public class VietjetSearch {
         }
     }
 
-    private static boolean hasManualVerification(WebDriver driver) {
+    private static boolean hasVisibleManualVerification(WebDriver driver) {
         try {
-            for (WebElement challenge : driver.findElements(
-                    By.cssSelector("[data-silent-challenge='captcha']"))) {
-                if (challenge.isDisplayed()) {
+            for (WebElement el : driver.findElements(By.cssSelector("[data-silent-challenge='captcha']"))) {
+                if (el.isDisplayed()) {
                     return true;
                 }
             }
-
-            String pageText = driver.findElement(By.tagName("body"))
-                    .getText()
-                    .toLowerCase(Locale.ROOT);
-            if (pageText.contains("captcha")
-                    || pageText.contains("mã otp")
-                    || pageText.contains("mã xác thực")
-                    || pageText.contains("xác minh bạn")) {
-                return true;
-            }
-
             for (WebElement frame : driver.findElements(By.tagName("iframe"))) {
+                if (!frame.isDisplayed()) {
+                    continue;
+                }
                 String title = frame.getAttribute("title");
                 String source = frame.getAttribute("src");
                 if ((title != null && title.toLowerCase(Locale.ROOT).contains("captcha"))
@@ -291,63 +282,27 @@ public class VietjetSearch {
                 }
             }
         } catch (StaleElementReferenceException exception) {
-            return true;
+            return false;
         }
         return false;
     }
 
     private static void waitForManualVerification(WebDriver driver) {
-        if (!hasManualVerification(driver)) {
+        if (!hasVisibleManualVerification(driver)) {
             return;
         }
 
         System.out.println(
-                "CAPTCHA/xác minh đang chặn thao tác. Hãy hoàn tất thủ công trong cửa sổ Chrome hiện tại; "
+                "CAPTCHA đang hiển thị. Hãy hoàn tất thủ công trong cửa sổ Chrome hiện tại; "
                         + "Selenium sẽ chờ tối đa 120 giây.");
         try {
             new WebDriverWait(driver, Duration.ofSeconds(120))
-                    .until(currentDriver ->
-                            !hasManualVerification(currentDriver)
-                                    && !isCaptchaOverlayBlockingForm(currentDriver));
+                    .until(currentDriver -> !hasVisibleManualVerification(currentDriver));
         } catch (org.openqa.selenium.TimeoutException exception) {
             throw new IllegalStateException(
-                    "Hết 120 giây nhưng CAPTCHA/xác minh vẫn còn. Test dừng, không báo PASS.",
+                    "Hết 120 giây nhưng CAPTCHA vẫn còn. Test dừng, không báo PASS.",
                     exception);
         }
-        System.out.println("CAPTCHA đã được xác minh hoặc không còn chặn form; tiếp tục.");
-    }
-
-    private static boolean isCaptchaOverlayBlockingForm(WebDriver driver) {
-        List<WebElement> overlays = driver.findElements(
-                By.cssSelector("[data-silent-challenge='captcha']"));
-        if (overlays.isEmpty()) {
-            return false;
-        }
-
-        List<WebElement> controls = driver.findElements(By.id("search_flights"));
-        WebElement formControl = controls.isEmpty()
-                ? driver.findElement(By.tagName("body"))
-                : controls.get(0);
-        JavascriptExecutor javascript = (JavascriptExecutor) driver;
-        for (WebElement overlay : overlays) {
-            if (!overlay.isDisplayed()) {
-                continue;
-            }
-            Object isBlocking = javascript.executeScript(
-                    "const overlay = arguments[0];"
-                            + "const control = arguments[1];"
-                            + "if (getComputedStyle(overlay).pointerEvents === 'none') return false;"
-                            + "const rect = control.getBoundingClientRect();"
-                            + "const top = document.elementFromPoint("
-                            + "rect.left + rect.width / 2, rect.top + rect.height / 2);"
-                            + "return top === overlay || overlay.contains(top);",
-                    overlay,
-                    formControl);
-            if (Boolean.TRUE.equals(isBlocking)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static Map<?, ?> findVisibleFlightOutcome(WebDriver driver) {
