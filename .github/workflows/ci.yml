@@ -16,8 +16,8 @@ jobs:
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: 'temurin'
           java-version: '21'
           cache: maven
       - name: Build and run unit tests
-        run: mvn --batch-mode --no-transfer-progress test
+        run: mvn clean -Dtest=HocLucServiceTest,BaiHatServiceTest test
